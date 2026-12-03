@@ -1,0 +1,159 @@
+<Window x:Class="GuardianShieldDesktop.UI.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="GuardianShield Desktop"
+        Width="840" Height="800" MinWidth="720" MinHeight="620"
+        WindowStartupLocation="CenterScreen"
+        Background="#FF10151C" Foreground="White"
+        FontFamily="Segoe UI" FontSize="14">
+
+    <Window.Resources>
+        <SolidColorBrush x:Key="CardBrush" Color="#FF1A222D"/>
+        <SolidColorBrush x:Key="MutedBrush" Color="#FF9AA7B8"/>
+
+        <Style TargetType="TextBlock">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+
+        <Style TargetType="Button">
+            <Setter Property="Margin" Value="4"/>
+            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#FF0F141B"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="CaretBrush" Value="White"/>
+            <Setter Property="Padding" Value="6"/>
+            <Setter Property="Margin" Value="4"/>
+        </Style>
+
+        <Style x:Key="CardBorder" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource CardBrush}"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="16"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+    </Window.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20">
+
+            <DockPanel Margin="0,0,0,14">
+                <Button x:Name="LangButton" DockPanel.Dock="Right" Click="OnLangClick" VerticalAlignment="Top"/>
+                <StackPanel>
+                    <TextBlock x:Name="TitleText" FontSize="26" FontWeight="Bold" Text="GuardianShield Desktop"/>
+                    <TextBlock x:Name="SubtitleText" Foreground="{StaticResource MutedBrush}"/>
+                </StackPanel>
+            </DockPanel>
+
+            <!-- Live status -->
+            <Border Style="{StaticResource CardBorder}">
+                <StackPanel>
+                    <TextBlock x:Name="StatusHeaderText" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" MinWidth="190"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock x:Name="ShieldLabel" Grid.Row="0" Grid.Column="0" Margin="0,3,12,3" Foreground="{StaticResource MutedBrush}"/>
+                        <TextBlock x:Name="ShieldValue" Grid.Row="0" Grid.Column="1" Margin="0,3" FontWeight="SemiBold"/>
+
+                        <TextBlock x:Name="DnsLabel" Grid.Row="1" Grid.Column="0" Margin="0,3,12,3" Foreground="{StaticResource MutedBrush}"/>
+                        <TextBlock x:Name="DnsValue" Grid.Row="1" Grid.Column="1" Margin="0,3" FontWeight="SemiBold"/>
+
+                        <TextBlock x:Name="WatchdogLabel" Grid.Row="2" Grid.Column="0" Margin="0,3,12,3" Foreground="{StaticResource MutedBrush}"/>
+                        <TextBlock x:Name="WatchdogValue" Grid.Row="2" Grid.Column="1" Margin="0,3" FontWeight="SemiBold"/>
+
+                        <TextBlock x:Name="StreakLabel" Grid.Row="3" Grid.Column="0" Margin="0,3,12,3" Foreground="{StaticResource MutedBrush}"/>
+                        <TextBlock x:Name="StreakValue" Grid.Row="3" Grid.Column="1" Margin="0,3" FontWeight="SemiBold"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Install -->
+            <Border Style="{StaticResource CardBorder}">
+                <StackPanel>
+                    <Button x:Name="InstallButton" Click="OnInstallClick" FontSize="16" FontWeight="SemiBold"
+                            Background="#FF2E7D5B" Foreground="White" Padding="18,12"/>
+                    <TextBlock x:Name="InstallLogText" Foreground="{StaticResource MutedBrush}" Margin="4,8,4,0"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Keywords -->
+            <Border Style="{StaticResource CardBorder}">
+                <StackPanel>
+                    <TextBlock x:Name="KeywordHeaderText" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <DockPanel>
+                        <Button x:Name="AddKeywordButton" DockPanel.Dock="Right" Click="OnAddKeywordClick"/>
+                        <TextBox x:Name="KeywordBox" KeyDown="OnKeywordBoxKeyDown"/>
+                    </DockPanel>
+                    <TextBlock x:Name="KeywordHintText" Foreground="{StaticResource MutedBrush}" Margin="4,4,4,6"/>
+                    <ListBox x:Name="KeywordsList" Background="Transparent" BorderThickness="0" Foreground="White" MaxHeight="150">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel LastChildFill="True">
+                                    <Button DockPanel.Dock="Right" Content="&#x2715;" Tag="{Binding}"
+                                            Click="OnRemoveKeywordClick" Padding="8,2" Margin="2"/>
+                                    <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </StackPanel>
+            </Border>
+
+            <!-- Time-lock manager -->
+            <Border Style="{StaticResource CardBorder}">
+                <StackPanel>
+                    <TextBlock x:Name="TimeLockHeaderText" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <WrapPanel>
+                        <Button x:Name="PauseButton" Click="OnPauseClick"/>
+                        <Button x:Name="UninstallButton" Click="OnUninstallClick"/>
+                    </WrapPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,6">
+                        <TextBlock x:Name="LockoutLabel" VerticalAlignment="Center" Margin="4,0"/>
+                        <TextBox x:Name="LockoutBox" Width="70"/>
+                        <Button x:Name="LockoutSetButton" Click="OnSetLockoutClick"/>
+                    </StackPanel>
+                    <TextBlock x:Name="NoPendingText" Foreground="{StaticResource MutedBrush}" Margin="4,4"/>
+                    <ItemsControl x:Name="PendingList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="#FF222C3A" CornerRadius="8" Padding="10" Margin="0,4">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding Status}" Foreground="#FF9AA7B8"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="{Binding ApplyLabel}" IsEnabled="{Binding CanApply}"
+                                                    Tag="{Binding Id}" Click="OnApplyPendingClick"/>
+                                            <Button Content="{Binding CancelLabel}" Tag="{Binding Id}" Click="OnCancelPendingClick"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Tamper log -->
+            <Border Style="{StaticResource CardBorder}">
+                <StackPanel>
+                    <TextBlock x:Name="TamperHeaderText" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="TamperLogText" FontFamily="Consolas" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
+                </StackPanel>
+            </Border>
+
+        </StackPanel>
+    </ScrollViewer>
+</Window>

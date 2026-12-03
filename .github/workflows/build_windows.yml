@@ -1,0 +1,50 @@
+name: Build GuardianShield Windows EXE
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Verify blacklist_rules.json
+        shell: pwsh
+        run: |
+          $path = "Resources/blacklist_rules.json"
+          if (-not (Test-Path $path)) {
+            Write-Error "Missing $path"
+            exit 1
+          }
+          $json = Get-Content $path -Raw -Encoding UTF8 | ConvertFrom-Json
+          foreach ($key in 'english_keywords','arabic_keywords','franco_and_multilingual_keywords','blocked_domains_and_tlds') {
+            if (-not $json.PSObject.Properties[$key]) {
+              Write-Error "blacklist_rules.json is missing section '$key'"
+              exit 1
+            }
+          }
+          Write-Host "english_keywords: $($json.english_keywords.Count)"
+          Write-Host "arabic_keywords: $($json.arabic_keywords.Count)"
+          Write-Host "franco_and_multilingual_keywords: $($json.franco_and_multilingual_keywords.Count)"
+          Write-Host "domains: $($json.blocked_domains_and_tlds.domains.Count)  tlds: $($json.blocked_domains_and_tlds.tlds.Count)"
+
+      - name: Restore
+        run: dotnet restore GuardianShieldDesktop.csproj -r win-x64
+
+      - name: Publish single-file EXE
+        run: dotnet publish GuardianShieldDesktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o ./publish
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GuardianShield-Windows-EXE
+          path: publish/GuardianShieldDesktop.exe
+          if-no-files-found: error
