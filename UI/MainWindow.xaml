@@ -120,11 +120,20 @@
                         <Button x:Name="PauseButton" Click="OnPauseClick"/>
                         <Button x:Name="UninstallButton" Click="OnUninstallClick"/>
                     </WrapPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,6,0,6">
+                    <TextBlock x:Name="ActionsHintText" Foreground="{StaticResource MutedBrush}" Margin="4,2,4,4"/>
+                    <WrapPanel Margin="0,6,0,2" VerticalAlignment="Center">
                         <TextBlock x:Name="LockoutLabel" VerticalAlignment="Center" Margin="4,0"/>
-                        <TextBox x:Name="LockoutBox" Width="70"/>
+                        <TextBox x:Name="LockoutBox" Width="70" KeyDown="OnLockoutBoxKeyDown"/>
                         <Button x:Name="LockoutSetButton" Click="OnSetLockoutClick"/>
-                    </StackPanel>
+                    </WrapPanel>
+                    <WrapPanel Margin="0,2,0,4">
+                        <Button x:Name="Preset5Button" Tag="5" Click="OnLockoutPresetClick" Padding="10,4"/>
+                        <Button x:Name="Preset10Button" Tag="10" Click="OnLockoutPresetClick" Padding="10,4"/>
+                        <Button x:Name="Preset15Button" Tag="15" Click="OnLockoutPresetClick" Padding="10,4"/>
+                        <Button x:Name="Preset30Button" Tag="30" Click="OnLockoutPresetClick" Padding="10,4"/>
+                        <Button x:Name="Preset60Button" Tag="60" Click="OnLockoutPresetClick" Padding="10,4"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="LockoutHintText" Foreground="{StaticResource MutedBrush}" Margin="4,0,4,6"/>
                     <TextBlock x:Name="NoPendingText" Foreground="{StaticResource MutedBrush}" Margin="4,4"/>
                     <ItemsControl x:Name="PendingList">
                         <ItemsControl.ItemTemplate>

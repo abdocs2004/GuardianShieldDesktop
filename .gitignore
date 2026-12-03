@@ -1,0 +1,10 @@
+# Build outputs
+bin/
+obj/
+
+# Visual Studio / IDE files
+.vs/
+*.user
+*.suo
+*.cache
+*.log

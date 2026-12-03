@@ -61,7 +61,7 @@ public sealed class BrowserPreSearchMonitor : IDisposable
     private long _pausedUntilTick;
     private long _persistedLockoutUntilTick;
     private long _localLockoutUntilTick;
-    private long _lockoutMs = 10 * 60_000L;
+    private long _lockoutMs = TimeLock.DefaultLockoutMinutes * 60_000L;
     private long _lastLockoutNoticeTick;
 
     private IntPtr _lastHwnd = IntPtr.Zero;
@@ -377,7 +377,7 @@ public sealed class BrowserPreSearchMonitor : IDisposable
 
         Volatile.Write(ref _pausedUntilTick, tick + (state.PauseUntilMono - nowMono));
         Volatile.Write(ref _persistedLockoutUntilTick, tick + (state.LockoutUntilMono - nowMono));
-        Volatile.Write(ref _lockoutMs, Math.Max(1, state.LockoutMinutes) * 60_000L);
+        Volatile.Write(ref _lockoutMs, Math.Clamp(state.LockoutMinutes, TimeLock.MinLockoutMinutes, TimeLock.MaxLockoutMinutes) * 60_000L);
     }
 
     private void ScanLoop()
@@ -518,7 +518,7 @@ public sealed class BrowserPreSearchMonitor : IDisposable
         if (string.IsNullOrEmpty(browser)) return;
         if (Interlocked.CompareExchange(ref _killing, 1, 0) != 0) return;
 
-        long lockoutMs = Math.Max(60_000L, Volatile.Read(ref _lockoutMs));
+        long lockoutMs = Math.Max(TimeLock.MinLockoutMinutes * 60_000L, Volatile.Read(ref _lockoutMs));
         Volatile.Write(ref _localLockoutUntilTick, Environment.TickCount64 + lockoutMs);
 
         var worker = new Thread(() =>
@@ -534,7 +534,7 @@ public sealed class BrowserPreSearchMonitor : IDisposable
                     TimeLockStore.Update(s =>
                     {
                         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                        s.LockoutUntilMono = s.MonotonicMs + Math.Max(1, s.LockoutMinutes) * 60_000L;
+                        s.LockoutUntilMono = s.MonotonicMs + Math.Clamp(s.LockoutMinutes, TimeLock.MinLockoutMinutes, TimeLock.MaxLockoutMinutes) * 60_000L;
                         s.LastIncidentUnixMs = now;
                         s.StreakStartUnixMs = now;
                         s.IncidentCount++;

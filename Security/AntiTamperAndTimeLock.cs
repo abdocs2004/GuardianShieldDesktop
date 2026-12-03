@@ -66,7 +66,7 @@ public sealed class GuardianState
     public long LastTick { get; set; }
 
     public List<string> CustomKeywords { get; set; } = new();
-    public int LockoutMinutes { get; set; } = 10;
+    public int LockoutMinutes { get; set; } = TimeLock.DefaultLockoutMinutes;
     public long PauseUntilMono { get; set; }
     public long LockoutUntilMono { get; set; }
     public bool Locked { get; set; }
@@ -196,7 +196,11 @@ public static class TimeLockStore
                 byte[] encrypted = File.ReadAllBytes(StatePath);
                 byte[] json = ProtectedData.Unprotect(encrypted, Entropy, DataProtectionScope.LocalMachine);
                 var state = JsonSerializer.Deserialize<GuardianState>(json);
-                if (state != null) return state;
+                if (state != null)
+                {
+                    state.LockoutMinutes = Math.Clamp(state.LockoutMinutes, TimeLock.MinLockoutMinutes, TimeLock.MaxLockoutMinutes);
+                    return state;
+                }
             }
             catch (Exception)
             {
@@ -257,14 +261,16 @@ public static class TimeLockStore
 }
 
 /// <summary>
-/// Strengthening is instant. Weakening (remove keyword, pause, shorten lockout, uninstall) becomes a request
-/// that can only be applied after 24 hours of monotonic time, inside a following 24-hour apply window.
+/// Strengthening, removing keywords, pausing, and uninstalling execute immediately.
+/// Only shortening the browser lockout cooldown while locked becomes a request
+/// that can be applied after 24 hours of monotonic time, inside a following 24-hour apply window.
 /// </summary>
 public static class TimeLock
 {
     public const long DelayMs = 86_400_000L;
     public const long ApplyWindowMs = 86_400_000L;
-    public const int MinLockoutMinutes = 1;
+    public const int DefaultLockoutMinutes = 5;
+    public const int MinLockoutMinutes = 5;
     public const int MaxLockoutMinutes = 1440;
     public const int DefaultPauseMinutes = 30;
 
@@ -293,10 +299,20 @@ public static class TimeLock
         if (!IsPayloadValid(action, payload)) return RequestOutcome.Invalid;
 
         GuardianState state = TimeLockStore.Load(true);
-        if (!state.Locked)
+        if (!state.Locked || action != WeakeningAction.SetLockoutMinutes)
         {
             ExecuteAction(action, payload, liveMatcher);
             return RequestOutcome.AppliedImmediately;
+        }
+
+        if (int.TryParse(payload, out int requestedMinutes))
+        {
+            int currentMinutes = Math.Clamp(state.LockoutMinutes, MinLockoutMinutes, MaxLockoutMinutes);
+            if (requestedMinutes >= currentMinutes)
+            {
+                ExecuteAction(action, payload, liveMatcher);
+                return RequestOutcome.AppliedImmediately;
+            }
         }
 
         string key = action.ToString();
@@ -327,7 +343,8 @@ public static class TimeLock
         if (minutes < MinLockoutMinutes || minutes > MaxLockoutMinutes) return RequestOutcome.Invalid;
 
         GuardianState state = TimeLockStore.Load(true);
-        if (minutes >= state.LockoutMinutes)
+        int currentMinutes = Math.Clamp(state.LockoutMinutes, MinLockoutMinutes, MaxLockoutMinutes);
+        if (minutes >= currentMinutes)
         {
             TimeLockStore.Update(s => s.LockoutMinutes = minutes);
             return RequestOutcome.AppliedImmediately;
@@ -382,7 +399,8 @@ public static class TimeLock
     internal static void PruneExpired(GuardianState state)
     {
         long now = state.MonotonicMs;
-        state.Pending.RemoveAll(p => now > p.UnlockAtMono + ApplyWindowMs);
+        string lockoutAction = nameof(WeakeningAction.SetLockoutMinutes);
+        state.Pending.RemoveAll(p => p.Action != lockoutAction || now > p.UnlockAtMono + ApplyWindowMs);
     }
 
     private static bool IsPayloadValid(WeakeningAction action, string payload)
@@ -419,7 +437,7 @@ public static class TimeLock
 
             case WeakeningAction.SetLockoutMinutes:
             {
-                int minutes = int.TryParse(payload, out int parsed) ? parsed : 10;
+                int minutes = int.TryParse(payload, out int parsed) ? parsed : DefaultLockoutMinutes;
                 minutes = Math.Clamp(minutes, MinLockoutMinutes, MaxLockoutMinutes);
                 TimeLockStore.Update(s => s.LockoutMinutes = minutes);
                 break;
@@ -890,6 +908,8 @@ public static class SelfDefense
         {
             s.UninstallInProgress = true;
             s.Locked = false;
+            s.PauseUntilMono = 0;
+            s.LockoutUntilMono = 0;
             s.Pending.Clear();
         });
 
@@ -911,9 +931,49 @@ public static class SelfDefense
 
         try { RunQuiet("sc.exe", $"delete {ServiceName}"); } catch (Exception) { }
 
+        TerminateOtherInstances();
+
         NetworkAndPolicyHardener.RemoveAll();
 
         TimeLockStore.Update(s => s.UninstallInProgress = false);
+    }
+
+    private static void TerminateOtherInstances()
+    {
+        int currentPid = Environment.ProcessId;
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            Path.GetFileNameWithoutExtension(InstalledExeName)
+        };
+
+        try
+        {
+            names.Add(Process.GetCurrentProcess().ProcessName);
+        }
+        catch (Exception)
+        {
+            // Best effort.
+        }
+
+        foreach (string name in names)
+        {
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            try
+            {
+                foreach (Process proc in Process.GetProcessesByName(name))
+                {
+                    using (proc)
+                    {
+                        if (proc.Id == currentPid) continue;
+                        try { proc.Kill(true); } catch (Exception) { }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Best effort.
+            }
+        }
     }
 
     // ------------------------------------------------------------------ Watchdog process

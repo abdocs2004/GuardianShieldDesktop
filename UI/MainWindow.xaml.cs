@@ -70,6 +70,7 @@ public partial class MainWindow : Window
     private int _snapshotRunning;
     private bool _allowClose;
     private bool _installing;
+    private int _lastSyncedLockoutMinutes = -1;
 
     public event Action? HiddenToTray;
     public event Action<bool>? LanguageChanged;
@@ -157,8 +158,15 @@ public partial class MainWindow : Window
         TimeLockHeaderText.Text = Localizer.T("tl_header");
         PauseButton.Content = Localizer.T("tl_pause");
         UninstallButton.Content = Localizer.T("tl_uninstall");
+        ActionsHintText.Text = Localizer.T("tl_actions_hint");
         LockoutLabel.Text = Localizer.T("tl_lockout_label");
         LockoutSetButton.Content = Localizer.T("tl_lockout_set");
+        LockoutHintText.Text = Localizer.T("tl_lockout_hint");
+        Preset5Button.Content = Localizer.F("tl_lockout_preset", 5);
+        Preset10Button.Content = Localizer.F("tl_lockout_preset", 10);
+        Preset15Button.Content = Localizer.F("tl_lockout_preset", 15);
+        Preset30Button.Content = Localizer.F("tl_lockout_preset", 30);
+        Preset60Button.Content = Localizer.F("tl_lockout_preset", 60);
         NoPendingText.Text = Localizer.T("tl_none");
         TamperHeaderText.Text = Localizer.T("tamper_header");
 
@@ -223,9 +231,11 @@ public partial class MainWindow : Window
             InstallButton.IsEnabled = true;
         }
 
-        if (!LockoutBox.IsKeyboardFocusWithin)
+        int lockoutMinutes = Math.Clamp(state.LockoutMinutes, TimeLock.MinLockoutMinutes, TimeLock.MaxLockoutMinutes);
+        if (!LockoutBox.IsKeyboardFocusWithin && lockoutMinutes != _lastSyncedLockoutMinutes)
         {
-            LockoutBox.Text = state.LockoutMinutes.ToString();
+            LockoutBox.Text = lockoutMinutes.ToString();
+            _lastSyncedLockoutMinutes = lockoutMinutes;
         }
 
         SyncKeywords(state.CustomKeywords);
@@ -394,23 +404,63 @@ public partial class MainWindow : Window
         ReportOutcome(TimeLock.Request(WeakeningAction.PauseProtection, TimeLock.DefaultPauseMinutes.ToString(), _monitor.Matcher));
     }
 
+    private void OnLockoutBoxKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            OnSetLockoutClick(sender, e);
+            e.Handled = true;
+        }
+    }
+
+    private void OnLockoutPresetClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string raw } && int.TryParse(raw, out int minutes))
+        {
+            LockoutBox.Text = minutes.ToString();
+            LockoutBox.Focus();
+            LockoutBox.CaretIndex = LockoutBox.Text.Length;
+        }
+    }
+
     private void OnSetLockoutClick(object sender, RoutedEventArgs e)
     {
-        if (!int.TryParse(LockoutBox.Text.Trim(), out int minutes))
+        if (!int.TryParse(LockoutBox.Text.Trim(), out int minutes) ||
+            minutes < TimeLock.MinLockoutMinutes ||
+            minutes > TimeLock.MaxLockoutMinutes)
         {
-            ReportOutcome(RequestOutcome.Invalid);
+            MessageBox.Show(
+                this,
+                Localizer.F("msg_invalid_lockout", TimeLock.MinLockoutMinutes, TimeLock.MaxLockoutMinutes),
+                "GuardianShield",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            _lastSyncedLockoutMinutes = -1;
+            RefreshView();
             return;
         }
+
+        _lastSyncedLockoutMinutes = -1;
+        LockoutSetButton.Focus();
         ReportOutcome(TimeLock.SetLockoutMinutes(minutes, _monitor.Matcher));
     }
 
-    private void OnUninstallClick(object sender, RoutedEventArgs e)
+    private async void OnUninstallClick(object sender, RoutedEventArgs e)
     {
         var answer = MessageBox.Show(this, Localizer.T("uninstall_confirm"), "GuardianShield",
             MessageBoxButton.YesNo, MessageBoxImage.Warning);
         if (answer != MessageBoxResult.Yes) return;
 
-        ReportOutcome(TimeLock.Request(WeakeningAction.Uninstall, string.Empty, _monitor.Matcher));
+        UninstallButton.IsEnabled = false;
+        UninstallButton.Content = Localizer.T("uninstall_busy");
+
+        await Task.Run(() => TimeLock.Request(WeakeningAction.Uninstall, string.Empty, _monitor.Matcher));
+
+        MessageBox.Show(this, Localizer.T("uninstall_done"), "GuardianShield",
+            MessageBoxButton.OK, MessageBoxImage.Information);
+
+        ForceClose();
+        Application.Current.Shutdown();
     }
 
     private async void OnApplyPendingClick(object sender, RoutedEventArgs e)
