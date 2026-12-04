@@ -185,18 +185,21 @@ public partial class MainWindow : Window
         StatusSnapshot snap = _snapshot;
 
         // Browser shield
-        TimeSpan lockout = _monitor.LockoutRemaining();
+        var activeLockouts = _monitor.GetActiveBrowserLockouts();
         if (!_monitor.IsHookInstalled)
         {
             SetStatus(ShieldValue, Localizer.T("v_hookfail"), BadBrush);
         }
-        else if (lockout > TimeSpan.Zero)
-        {
-            SetStatus(ShieldValue, Localizer.F("v_lockedout", FormatSpan(lockout)), WarnBrush);
-        }
         else if (_monitor.IsPaused || state.PauseUntilMono > now)
         {
             SetStatus(ShieldValue, Localizer.T("v_paused"), WarnBrush);
+        }
+        else if (activeLockouts.Count > 0)
+        {
+            string summary = string.Join(", ", activeLockouts
+                .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(kv => $"{kv.Key} ({FormatSpan(kv.Value)})"));
+            SetStatus(ShieldValue, Localizer.F("v_lockedout", summary), WarnBrush);
         }
         else
         {

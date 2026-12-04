@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -30,7 +31,7 @@ public sealed class BrowserKillEventArgs : EventArgs
 /// rolling buffer is cleared. Detection runs two ways while a browser is focused:
 ///  A) a low-level keyboard hook feeding a rolling 48-character buffer, checked on every keystroke;
 ///  B) a UI Automation scan (focused element, address bar, window title) every 250 ms.
-/// A match kills every process of that browser at once and starts the browser lockout.
+/// A match kills every process of that browser at once and starts an independent lockout for that browser only.
 /// </summary>
 public sealed class BrowserPreSearchMonitor : IDisposable
 {
@@ -57,12 +58,12 @@ public sealed class BrowserPreSearchMonitor : IDisposable
     private Thread? _scanThread;
     private readonly ManualResetEventSlim _hookReady = new(false);
 
-    private int _killing;
+    private readonly ConcurrentDictionary<string, int> _killingBrowsers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, long> _persistedBrowserLockoutsUntilTick = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, long> _localBrowserLockoutsUntilTick = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, long> _lastLockoutNoticeByBrowser = new(StringComparer.Ordinal);
     private long _pausedUntilTick;
-    private long _persistedLockoutUntilTick;
-    private long _localLockoutUntilTick;
     private long _lockoutMs = TimeLock.DefaultLockoutMinutes * 60_000L;
-    private long _lastLockoutNoticeTick;
 
     private IntPtr _lastHwnd = IntPtr.Zero;
     private uint _cachedPid;
@@ -85,14 +86,51 @@ public sealed class BrowserPreSearchMonitor : IDisposable
 
     public bool IsPaused => Environment.TickCount64 < Volatile.Read(ref _pausedUntilTick);
 
-    public TimeSpan LockoutRemaining()
+    private static string NormalizeBrowserName(string? browser) =>
+        string.IsNullOrWhiteSpace(browser) ? string.Empty : browser.Trim().ToLowerInvariant();
+
+    public TimeSpan LockoutRemaining(string? browser)
     {
-        long until = Math.Max(Volatile.Read(ref _persistedLockoutUntilTick), Volatile.Read(ref _localLockoutUntilTick));
+        string key = NormalizeBrowserName(browser);
+        if (key.Length == 0) return TimeSpan.Zero;
+
+        _persistedBrowserLockoutsUntilTick.TryGetValue(key, out long persistedUntil);
+        _localBrowserLockoutsUntilTick.TryGetValue(key, out long localUntil);
+        long until = Math.Max(persistedUntil, localUntil);
         long remaining = until - Environment.TickCount64;
         return remaining > 0 ? TimeSpan.FromMilliseconds(remaining) : TimeSpan.Zero;
     }
 
-    private bool LockoutActive() => LockoutRemaining() > TimeSpan.Zero;
+    public IReadOnlyDictionary<string, TimeSpan> GetActiveBrowserLockouts()
+    {
+        long nowTick = Environment.TickCount64;
+        var active = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
+
+        foreach (string key in _persistedBrowserLockoutsUntilTick.Keys.Concat(_localBrowserLockoutsUntilTick.Keys).Distinct(StringComparer.Ordinal))
+        {
+            _persistedBrowserLockoutsUntilTick.TryGetValue(key, out long persistedUntil);
+            _localBrowserLockoutsUntilTick.TryGetValue(key, out long localUntil);
+            long remainingMs = Math.Max(persistedUntil, localUntil) - nowTick;
+            if (remainingMs > 0)
+            {
+                active[key] = TimeSpan.FromMilliseconds(remainingMs);
+            }
+        }
+
+        return active;
+    }
+
+    public TimeSpan LockoutRemaining()
+    {
+        TimeSpan maxRemaining = TimeSpan.Zero;
+        foreach (var (_, remaining) in GetActiveBrowserLockouts())
+        {
+            if (remaining > maxRemaining) maxRemaining = remaining;
+        }
+        return maxRemaining;
+    }
+
+    private bool IsBrowserLockedOut(string? browser) => LockoutRemaining(browser) > TimeSpan.Zero;
 
     // ------------------------------------------------------------------ Start / Stop
 
@@ -192,7 +230,7 @@ public sealed class BrowserPreSearchMonitor : IDisposable
             ClearBuffer();
         }
 
-        if (LockoutActive()) return false;
+        if (IsBrowserLockedOut(fg.ProcessName)) return false;
 
         int vk = (int)key.vkCode;
         bool ctrl = (NativeMethods.GetKeyState(0x11) & 0x8000) != 0;
@@ -376,8 +414,37 @@ public sealed class BrowserPreSearchMonitor : IDisposable
         long tick = Environment.TickCount64;
 
         Volatile.Write(ref _pausedUntilTick, tick + (state.PauseUntilMono - nowMono));
-        Volatile.Write(ref _persistedLockoutUntilTick, tick + (state.LockoutUntilMono - nowMono));
         Volatile.Write(ref _lockoutMs, Math.Clamp(state.LockoutMinutes, TimeLock.MinLockoutMinutes, TimeLock.MaxLockoutMinutes) * 60_000L);
+
+        var activeKeys = new HashSet<string>(StringComparer.Ordinal);
+        if (state.BrowserLockoutsUntilMono != null)
+        {
+            foreach (var (rawBrowser, untilMono) in state.BrowserLockoutsUntilMono)
+            {
+                string browser = NormalizeBrowserName(rawBrowser);
+                if (browser.Length == 0 || untilMono <= nowMono) continue;
+
+                long untilTick = tick + (untilMono - nowMono);
+                _persistedBrowserLockoutsUntilTick[browser] = untilTick;
+                activeKeys.Add(browser);
+            }
+        }
+
+        foreach (string key in _persistedBrowserLockoutsUntilTick.Keys)
+        {
+            if (!activeKeys.Contains(key))
+            {
+                _persistedBrowserLockoutsUntilTick.TryRemove(key, out _);
+            }
+        }
+
+        foreach (var (key, untilTick) in _localBrowserLockoutsUntilTick)
+        {
+            if (untilTick <= tick)
+            {
+                _localBrowserLockoutsUntilTick.TryRemove(key, out _);
+            }
+        }
     }
 
     private void ScanLoop()
@@ -396,13 +463,21 @@ public sealed class BrowserPreSearchMonitor : IDisposable
                     continue;
                 }
 
-                if (LockoutActive())
+                ForegroundInfo fg = GetForeground();
+
+                if (fg.IsBrowser && IsBrowserLockedOut(fg.ProcessName))
                 {
-                    if (tick % 2 == 0) EnforceLockout();
+                    ClearBuffer();
+                    _lastFocusedId = null;
+                    EnforceLockout(fg.ProcessName);
                     continue;
                 }
 
-                ForegroundInfo fg = GetForeground();
+                if (tick % 2 == 0)
+                {
+                    EnforceLockout();
+                }
+
                 if (!fg.IsBrowser)
                 {
                     ClearBuffer();
@@ -515,17 +590,19 @@ public sealed class BrowserPreSearchMonitor : IDisposable
 
     private void TriggerKill(string browser, string source)
     {
-        if (string.IsNullOrEmpty(browser)) return;
-        if (Interlocked.CompareExchange(ref _killing, 1, 0) != 0) return;
+        string normalized = NormalizeBrowserName(browser);
+        if (normalized.Length == 0) return;
+        if (IsBrowserLockedOut(normalized)) return;
+        if (!_killingBrowsers.TryAdd(normalized, 1)) return;
 
         long lockoutMs = Math.Max(TimeLock.MinLockoutMinutes * 60_000L, Volatile.Read(ref _lockoutMs));
-        Volatile.Write(ref _localLockoutUntilTick, Environment.TickCount64 + lockoutMs);
+        _localBrowserLockoutsUntilTick[normalized] = Environment.TickCount64 + lockoutMs;
 
         var worker = new Thread(() =>
         {
             try
             {
-                KillProcesses(new[] { browser });
+                KillProcesses(new[] { normalized });
                 ClearBuffer();
 
                 int lockoutMinutes = (int)(lockoutMs / 60_000L);
@@ -534,7 +611,8 @@ public sealed class BrowserPreSearchMonitor : IDisposable
                     TimeLockStore.Update(s =>
                     {
                         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                        s.LockoutUntilMono = s.MonotonicMs + Math.Clamp(s.LockoutMinutes, TimeLock.MinLockoutMinutes, TimeLock.MaxLockoutMinutes) * 60_000L;
+                        long browserLockoutMs = Math.Clamp(s.LockoutMinutes, TimeLock.MinLockoutMinutes, TimeLock.MaxLockoutMinutes) * 60_000L;
+                        s.BrowserLockoutsUntilMono[normalized] = s.MonotonicMs + browserLockoutMs;
                         s.LastIncidentUnixMs = now;
                         s.StreakStartUnixMs = now;
                         s.IncidentCount++;
@@ -545,29 +623,52 @@ public sealed class BrowserPreSearchMonitor : IDisposable
                     // The in-memory lockout is already active even if persistence fails.
                 }
 
-                BrowserKilled?.Invoke(this, new BrowserKillEventArgs(browser, source, lockoutMinutes));
+                BrowserKilled?.Invoke(this, new BrowserKillEventArgs(normalized, source, lockoutMinutes));
             }
             finally
             {
                 Thread.Sleep(750);
-                Volatile.Write(ref _killing, 0);
+                _killingBrowsers.TryRemove(normalized, out _);
             }
         })
         {
             IsBackground = true,
             Priority = ThreadPriority.Highest,
-            Name = "GuardianShield-Kill"
+            Name = $"GuardianShield-Kill-{normalized}"
         };
         worker.Start();
     }
 
-    private void EnforceLockout()
+    private void EnforceLockout(string? priorityBrowser = null)
     {
-        int killed = KillProcesses(BrowserProcessNames);
-        if (killed > 0 && Environment.TickCount64 - _lastLockoutNoticeTick > 15_000)
+        var active = GetActiveBrowserLockouts();
+        if (active.Count == 0) return;
+
+        string priority = NormalizeBrowserName(priorityBrowser);
+        if (priority.Length > 0 && active.TryGetValue(priority, out TimeSpan priorityRemaining))
         {
-            _lastLockoutNoticeTick = Environment.TickCount64;
-            BrowserKilled?.Invoke(this, new BrowserKillEventArgs("browser", "Lockout", (int)Math.Ceiling(LockoutRemaining().TotalMinutes)));
+            EnforceSingleBrowser(priority, priorityRemaining);
+        }
+
+        foreach (var (browser, remaining) in active)
+        {
+            if (string.Equals(browser, priority, StringComparison.Ordinal)) continue;
+            EnforceSingleBrowser(browser, remaining);
+        }
+    }
+
+    private void EnforceSingleBrowser(string browser, TimeSpan remaining)
+    {
+        int killed = KillProcesses(new[] { browser });
+        if (killed > 0)
+        {
+            long nowTick = Environment.TickCount64;
+            long lastNotice = _lastLockoutNoticeByBrowser.GetOrAdd(browser, 0);
+            if (nowTick - lastNotice > 15_000)
+            {
+                _lastLockoutNoticeByBrowser[browser] = nowTick;
+                BrowserKilled?.Invoke(this, new BrowserKillEventArgs(browser, "Lockout", (int)Math.Ceiling(remaining.TotalMinutes)));
+            }
         }
     }
 

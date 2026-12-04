@@ -114,7 +114,7 @@ internal static class Program
 
         monitor.BrowserKilled += (_, e) =>
             app.Dispatcher.BeginInvoke(new Action(() =>
-                tray?.ShowBalloon(Localizer.F("bal_killed", e.LockoutMinutes))));
+                tray?.ShowBalloon(Localizer.F("bal_killed", e.Browser, e.LockoutMinutes))));
 
         using var showEvent = SelfDefense.CreateShowEvent();
         var listener = new Thread(() =>

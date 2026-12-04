@@ -69,6 +69,7 @@ public sealed class GuardianState
     public int LockoutMinutes { get; set; } = TimeLock.DefaultLockoutMinutes;
     public long PauseUntilMono { get; set; }
     public long LockoutUntilMono { get; set; }
+    public Dictionary<string, long> BrowserLockoutsUntilMono { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool Locked { get; set; }
     public bool UninstallInProgress { get; set; }
     public string InstalledExePath { get; set; } = string.Empty;
@@ -199,6 +200,20 @@ public static class TimeLockStore
                 if (state != null)
                 {
                     state.LockoutMinutes = Math.Clamp(state.LockoutMinutes, TimeLock.MinLockoutMinutes, TimeLock.MaxLockoutMinutes);
+                    var normalizedLockouts = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                    if (state.BrowserLockoutsUntilMono != null)
+                    {
+                        foreach (var (browser, untilMono) in state.BrowserLockoutsUntilMono)
+                        {
+                            string key = (browser ?? string.Empty).Trim().ToLowerInvariant();
+                            if (key.Length == 0 || untilMono <= state.MonotonicMs) continue;
+                            if (!normalizedLockouts.TryGetValue(key, out long existing) || untilMono > existing)
+                            {
+                                normalizedLockouts[key] = untilMono;
+                            }
+                        }
+                    }
+                    state.BrowserLockoutsUntilMono = normalizedLockouts;
                     return state;
                 }
             }
@@ -401,6 +416,17 @@ public static class TimeLock
         long now = state.MonotonicMs;
         string lockoutAction = nameof(WeakeningAction.SetLockoutMinutes);
         state.Pending.RemoveAll(p => p.Action != lockoutAction || now > p.UnlockAtMono + ApplyWindowMs);
+
+        if (state.BrowserLockoutsUntilMono != null && state.BrowserLockoutsUntilMono.Count > 0)
+        {
+            foreach (string expiredKey in state.BrowserLockoutsUntilMono
+                         .Where(kv => kv.Value <= now)
+                         .Select(kv => kv.Key)
+                         .ToList())
+            {
+                state.BrowserLockoutsUntilMono.Remove(expiredKey);
+            }
+        }
     }
 
     private static bool IsPayloadValid(WeakeningAction action, string payload)
@@ -910,6 +936,7 @@ public static class SelfDefense
             s.Locked = false;
             s.PauseUntilMono = 0;
             s.LockoutUntilMono = 0;
+            s.BrowserLockoutsUntilMono.Clear();
             s.Pending.Clear();
         });
 

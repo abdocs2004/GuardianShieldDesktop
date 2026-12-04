@@ -18,7 +18,7 @@ public static class Localizer
         ["v_active"] = ("Active", "نشط"),
         ["v_paused"] = ("Paused", "متوقف مؤقتًا"),
         ["v_hookfail"] = ("Keyboard hook unavailable", "خطاف لوحة المفاتيح غير متاح"),
-        ["v_lockedout"] = ("Browser locked out - {0}", "المتصفح محظور - {0}"),
+        ["v_lockedout"] = ("Active (locked out: {0})", "نشط (محظور: {0})"),
         ["v_ok"] = ("Locked", "مقفل"),
         ["v_partial"] = ("Partially applied", "مطبّق جزئيًا"),
         ["v_off"] = ("Not applied", "غير مطبّق"),
@@ -77,7 +77,7 @@ public static class Localizer
         ["tray_exit"] = ("Exit", "خروج"),
         ["tray_locked"] = ("Protection is active. Use Uninstall in the main window to remove and exit.", "الحماية نشطة. استخدم زر إلغاء التثبيت في النافذة الرئيسية للإزالة والخروج."),
         ["tray_hidden"] = ("GuardianShield keeps running in the system tray.", "يستمر GuardianShield في العمل من منطقة الإشعارات."),
-        ["bal_killed"] = ("Browser closed. Lockout: {0} min.", "تم إغلاق المتصفح. مدة الحظر: {0} دقيقة.")
+        ["bal_killed"] = ("{0} closed. Lockout: {1} min.", "تم إغلاق المتصفح ({0}). مدة الحظر: {1} دقيقة.")
     };
 
     public static string T(string key) =>
